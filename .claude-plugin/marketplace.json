@@ -1,0 +1,15 @@
+{
+  "name": "aim-it4",
+  "owner": { "name": "AIM-IT4" },
+  "description": "Claude skills for learning from research papers.",
+  "plugins": [
+    {
+      "name": "paper-explainer",
+      "source": "./",
+      "description": "Turns a research paper into a step-by-step lesson with narrated Manim animations, the paper's equations explained symbol by symbol, worked examples and check questions.",
+      "version": "1.0.0",
+      "category": "education",
+      "tags": ["research-papers", "arxiv", "manim", "animation", "learning", "teaching"]
+    }
+  ]
+}

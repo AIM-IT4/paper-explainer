@@ -1,0 +1,19 @@
+{
+  "name": "paper-explainer",
+  "version": "1.0.0",
+  "description": "Turns a research paper into a step-by-step lesson with narrated Manim animations, the paper's equations explained symbol by symbol, worked examples and check questions.",
+  "author": {
+    "name": "AIM-IT4"
+  },
+  "license": "MIT",
+  "keywords": [
+    "research-papers",
+    "arxiv",
+    "manim",
+    "animation",
+    "learning",
+    "teaching"
+  ],
+  "repository": "https://github.com/AIM-IT4/paper-explainer",
+  "icon": "./.claude-plugin/icon.png"
+}

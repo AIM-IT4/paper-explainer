@@ -1,0 +1,25 @@
+name: Paper or concept request
+description: A paper or idea you'd like to see explained, or turned into a demo
+labels: [paper-request]
+body:
+  - type: input
+    id: paper
+    attributes:
+      label: Paper
+      placeholder: "https://arxiv.org/abs/1412.6980"
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Which idea
+      description: The section, equation or concept, and what makes it hard to follow.
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help?
+      options:
+        - label: I can check the lesson against the paper
+        - label: I'd like to contribute it as a demo
