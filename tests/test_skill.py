@@ -115,7 +115,14 @@ def setup_home(tmp_path, monkeypatch):
     monkeypatch.setattr(check_setup, "VENV", tmp_path / "venv")
     monkeypatch.delenv("PAPER_EXPLAINER_AUTO_SETUP", raising=False)
     started = []
-    monkeypatch.setattr(check_setup.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
+
+    class FakeChild:
+        pid = os.getpid()           # a process that is certainly alive
+
+        def __init__(self, cmd, **kw):
+            started.append((cmd, kw))
+
+    monkeypatch.setattr(check_setup.subprocess, "Popen", FakeChild)
     return tmp_path, started
 
 
@@ -158,6 +165,18 @@ def test_prefetch_waits_a_day_after_a_failed_install(setup_home, capsys):
     os.utime(check_setup.FAILED, (day_old, day_old))
     check_setup.prefetch()
     assert len(started) == 1
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows relies on the one-hour expiry")
+def test_lock_of_a_dead_installer_is_ignored(tmp_path, monkeypatch):
+    import subprocess
+    monkeypatch.setattr(check_setup, "LOCK", tmp_path / "install.lock")
+    done = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
+                          capture_output=True, text=True)
+    check_setup.LOCK.write_text(done.stdout.strip())     # that process has exited
+    assert not check_setup.installing()
+    check_setup.LOCK.write_text(str(os.getpid()))
+    assert check_setup.installing()
 
 
 def test_stale_lock_expires(setup_home):

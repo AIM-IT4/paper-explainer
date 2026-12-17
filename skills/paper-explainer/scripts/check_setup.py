@@ -77,8 +77,26 @@ def status() -> dict:
 
 
 def installing() -> bool:
-    """True while another process is running the install (stale locks expire after 1 h)."""
-    return LOCK.exists() and time.time() - LOCK.stat().st_mtime < 3600
+    """True while an install is running. The lock holds the installer's process id, so a
+    lock left by an install that was killed (a reboot, say) is ignored; any lock expires
+    after an hour."""
+    try:
+        if time.time() - LOCK.stat().st_mtime >= 3600:
+            return False
+        pid = int(LOCK.read_text().strip())
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    if WINDOWS:                     # os.kill(pid, 0) would terminate the process on Windows
+        return True
+    try:
+        os.kill(pid, 0)             # signal 0: only checks that the process exists
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def report(s: dict) -> None:
@@ -98,7 +116,7 @@ def report(s: dict) -> None:
         print_latex_help()
     latex = s["latex"] and s["dvisvgm"]
     mode = ("manim-latex" if latex else "manim-nolatex") if s["manim"] and s["ffmpeg"] else "matplotlib"
-    if missing_core and installing():
+    if installing():
         mode = "installing"
         print(f"\nAn install is running in the background (log: {LOG}). Run with --wait before rendering.")
     voice = ("phonon:Miles" if s["voice: phonon"] else "kokoro:af_heart" if s["voice: kokoro"]
@@ -282,7 +300,9 @@ def prefetch() -> None:
         kw["start_new_session"] = True
     env = {**os.environ, "PAPER_EXPLAINER_LOCK_HELD": "1"}      # the child owns this lock
     with open(LOG, "w") as log:
-        subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--install"], stdout=log, env=env, **kw)
+        child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--install"],
+                                 stdout=log, env=env, **kw)
+    LOCK.write_text(str(child.pid))
     print("paper-explainer: installing the video tools in the background (first session only, "
           f"a few minutes; log: {LOG}). Run check_setup.py --wait before the first render.")
 
