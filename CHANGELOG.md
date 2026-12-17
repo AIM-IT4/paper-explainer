@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- A caption or title card with a zero wait no longer stops the render.
+- Narration tip: respell names the way people say them ("Lora" for LoRA, which the voice
+  otherwise reads as "Lower A").
+
 ## [1.0.0] - 2026-12-17
 
 ### Added

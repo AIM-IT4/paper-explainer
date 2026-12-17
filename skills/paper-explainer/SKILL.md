@@ -183,7 +183,8 @@ voice.
     but raise H." "So with a small H, even short gaps carry big moves." "The takeaway: ..."
   - Spell numbers out: "zero point one two five", not 0.125.
   - Write symbols as words ("delta", "zeta q", "m of q and delta").
-  - Respell acronyms a voice might clip, for example "the Dax index" for DAX.
+  - Respell names and acronyms the way people say them: "Lora" for LoRA (the voice
+    reads it "Lower A"), "the Dax index" for DAX, "G P T" for GPT.
   - Keep each line to one to three sentences. Long lines are where voices slip.
   - Without `say=`, symbols are still read out automatically (Δ as "delta", `m(q,Δ)` as
     "m of q, delta"). That's a fallback, not the goal.

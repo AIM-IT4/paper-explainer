@@ -313,7 +313,7 @@ class PaperScene(Scene):
             say = (f"Part {m.group(1)}. {m.group(2)}." if m else f"{title}.") + (f" {subtitle}." if subtitle else "")
         spoken = self.say(say)
         self.play(FadeIn(group, shift=0.2 * UP), run_time=0.8)
-        self.wait(max(hold, spoken - 0.8 + 0.3))
+        self._hold(max(hold, spoken - 0.8 + 0.3))
         self.play(FadeOut(group), run_time=0.5)
         self.header(title)
         if ref:
@@ -339,6 +339,11 @@ class PaperScene(Scene):
         self.play(*anims, run_time=0.4)
 
     # ---- narration --------------------------------------------------
+    def _hold(self, seconds: float) -> None:
+        """Wait, but accept 0 (Manim raises on a zero-length wait)."""
+        if seconds > 1e-3:
+            self.wait(seconds)
+
     def caption(self, text: str, wait: float | None = None, color: str = INK, say: str | None = None) -> None:
         """Subtitle at the bottom, replacing the previous one. With narration on it is
         spoken (or `say` is spoken instead) and held until the voice finishes;
@@ -357,7 +362,7 @@ class PaperScene(Scene):
         hold = reading_time(text) if wait is None else wait
         if spoken:
             hold = max(spoken - 0.4 + 0.35, wait or 0.0)
-        self.wait(hold)
+        self._hold(hold)
 
     def clear_caption(self) -> None:
         if self._caption is not None:
