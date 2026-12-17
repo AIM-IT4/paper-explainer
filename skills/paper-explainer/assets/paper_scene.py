@@ -19,9 +19,9 @@ Colours: use the palette names (INK, MUTED, ACCENT, C_BLUE ... SERIES), never ra
 Manim colours like WHITE or YELLOW: they vanish on the light background. The layout
 check warns about any stroke or text with too little contrast.
 
-Frame: 14.2 x 8 units, origin at the centre. Keep content inside x in [-6.6, 6.6],
-y in [-2.9, 3.3]; the bottom strip is reserved for captions, the top-left for
-the header and the top-right for the source tag.
+Frame: 14.2 x 8 units, origin at the centre. Keep content inside x in [-6.7, 6.7],
+y in [-2.55, 3.45] (SAFE_LEFT ... SAFE_BOTTOM below); the bottom strip is reserved for
+captions, the top-left for the header and the top-right for the source tag.
 """
 
 from __future__ import annotations

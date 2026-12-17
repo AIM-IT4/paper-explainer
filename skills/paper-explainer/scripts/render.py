@@ -7,7 +7,9 @@ Usage:
     render.py --concat OUT.mp4 VIDEO1.mp4 VIDEO2.mp4 ...
 
   SCENE_FILE    a .py file with one or more Scene classes (all are rendered if none named)
-  --quality     l = 480p15 (fast drafts, default), m = 720p30 (share), h = 1080p60
+  --quality     m = 720p30 (default: render once at the quality you send), l = 480p15,
+                h = 1080p60, k = 2160p60. Manim's cache is on, so a re-render after a
+                fix only redraws the animations that changed.
   --out         where the final videos go (default: ./renders next to the scene file)
   --gif         also write a GIF (good for chat apps that don't play mp4)
   --voice       narration voice: phonon:Miles (default when installed), another
@@ -16,7 +18,10 @@ Usage:
                 See scripts/tts.py for voices and licences. With a voice, a quick
                 first pass collects every line the scene will say, scripts/tts.py
                 synthesises the missing ones (cached by text), then the real render
-                plays them in sync with the captions.
+                plays them in sync with the captions. While Manim renders, the
+                speech check (tts.py check) transcribes any new lines; mismatches
+                appear as "speech_flags" in the JSON.
+  --no-check    skip the speech check
   --theme       light (default) or dark background; sets $PAPER_THEME for paper_scene.py
   --concat      stitch finished videos into one film, in the order given
 
@@ -133,12 +138,13 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("scene_file", nargs="?")
     ap.add_argument("scenes", nargs="*")
-    ap.add_argument("--quality", "-q", default="l", choices=list(QUALITY_DIR))
+    ap.add_argument("--quality", "-q", default="m", choices=list(QUALITY_DIR))
     ap.add_argument("--out")
     ap.add_argument("--gif", action="store_true")
     ap.add_argument("--concat", metavar="OUT.mp4")
     ap.add_argument("--voice", default=None, help="narration voice, or none")
     ap.add_argument("--speed", type=float, default=1.0, help="speaking speed factor")
+    ap.add_argument("--no-check", action="store_true", help="skip the speech check")
     ap.add_argument("--theme", choices=["light", "dark"], default=os.environ.get("PAPER_THEME", "light"))
     a = ap.parse_args()
 
@@ -159,6 +165,7 @@ def main() -> None:
     env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(ASSETS), str(src.parent), env.get("PYTHONPATH")]))
     targets = a.scenes if a.scenes else ["-a"]
     voice = a.voice or default_voice()
+    checker, check_json = None, media / "speech_check.json"
     if voice.lower() != "none":
         tts_py = find_tts_python(voice)
         if not tts_py:
@@ -180,15 +187,37 @@ def main() -> None:
                                  stdout=subprocess.PIPE)
             if tts.returncode != 0:
                 sys.exit("Speech synthesis failed (see messages above). Re-run with --voice none to render silently.")
+            check_py = None if a.no_check else find_python("faster_whisper", "soundfile", env_var="PAPER_TTS_PYTHON")
+            if check_py:            # transcribe new lines while Manim renders
+                check_json.unlink(missing_ok=True)
+                check_log = open(media / "speech_check.log", "w")     # a file, so a full pipe never stalls it
+                checker = subprocess.Popen([check_py, str(TTS_SCRIPT), "check", "--lines", str(lines),
+                                            "--cache", str(TTS_CACHE), "--json", str(check_json), "--quiet"],
+                                           stdout=subprocess.DEVNULL, stderr=check_log)
     else:
         env["PAPER_SCENE_VOICE"] = ""
 
-    cmd = find_manim() + [f"-q{a.quality}", "--disable_caching", "--media_dir", str(media), str(src)] + targets
+    cmd = find_manim() + [f"-q{a.quality}", "--media_dir", str(media), str(src)] + targets
     proc = subprocess.run(cmd, env=env, capture_output=True, text=True, cwd=src.parent)
     if proc.returncode != 0:
         log = (proc.stdout + proc.stderr).splitlines()
         print("RENDER FAILED. Last lines of Manim output:\n" + "\n".join(log[-45:]))
         sys.exit(1)
+
+    speech = None
+    if checker:
+        try:
+            checker.wait(timeout=600)
+            if checker.returncode == 0 and check_json.exists():
+                speech = json.loads(check_json.read_text(encoding="utf-8"))
+            else:
+                tail = (media / "speech_check.log").read_text(errors="replace").strip().splitlines()
+                speech = {"error": tail[-1] if tail else "speech check failed"}
+        except subprocess.TimeoutExpired:
+            checker.kill()
+            speech = {"error": "speech check timed out"}
+        finally:
+            check_log.close()
 
     log_lines = (proc.stdout + proc.stderr).splitlines()
     layout = [l[len("LAYOUT: "):] for l in log_lines if l.startswith("LAYOUT: ")]
@@ -211,6 +240,12 @@ def main() -> None:
             item["voice_warnings"] = [w.split(" ", 1)[1] for w in missing_voice if w.split(" ", 1)[0] == v.stem]
             if level is None or level < -45:
                 item["voice_warnings"].append("narration is missing or nearly silent")
+            if speech and "error" in speech:
+                item["speech_check"] = speech["error"]
+            elif speech:
+                item["speech_match"] = speech["mean_match"]
+                item["speech_flags"] = [{k: f[k] for k in ("said", "heard", "match")}
+                                        for f in speech["flagged"] if f.get("scene") in (None, v.stem)]
         if a.gif:
             item["gif"] = str(to_gif(dest))
         results.append(item)

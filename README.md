@@ -99,19 +99,27 @@ Copy `skills/paper-explainer` into `~/.claude/skills/` (or your project's `.clau
 
 ### First run
 
-The first time you ask for a lesson, Claude checks for the video tools. If they're missing,
-it offers a one-command setup and runs it when you say yes:
+There is nothing to set up by hand. With the Claude Code plugin, the first session you open
+starts installing the video tools in the background, so they are usually ready by the time
+the lesson reaches its first video. Claude teaches the opening concepts while it runs and
+waits only if the install isn't finished yet. Set `PAPER_EXPLAINER_AUTO_SETUP=0` to turn
+this off; Claude then offers the install when you first ask for a lesson.
+
+The same install, by hand:
 
 ```bash
 python3 skills/paper-explainer/scripts/check_setup.py --install
 ```
 
-- It installs Manim, the narration voice and ffmpeg into one folder, `~/.paper-explainer`
-  (about 700 MB, a few minutes). To uninstall, delete that folder and `~/.cache/paper-explainer`.
+- It installs Manim, the narration voice, the speech check and ffmpeg into one folder,
+  `~/.paper-explainer` (about 1 GB with the models, a few minutes, once per machine). To
+  uninstall, delete that folder and `~/.cache/paper-explainer`.
 - It works on macOS, Linux and Windows. On Windows, use `python` instead of `python3`.
 - Nothing goes system-wide, with one exception. On Linux it adds the Cairo and Pango libraries
   and LaTeX when it can do so without a password. Otherwise it prints the one command to run.
 - LaTeX is optional. Without it, equations are drawn with matplotlib's math renderer.
+- If an install fails, the plugin doesn't retry it by itself for 24 hours; run the command
+  above to see why.
 
 You need Python 3.10 or newer (or [uv](https://docs.astral.sh/uv/)) and an internet connection
 for the first install. Run `check_setup.py` without flags to see what's installed.
@@ -140,7 +148,7 @@ flowchart LR
     D --> E["render.py<br/>collects the narration"]
     E --> F["tts.py<br/>speaks new lines, cached"]
     F --> G["Manim render<br/>audio timed to captions"]
-    G --> H["QA<br/>layout linter + contact sheet"]
+    G --> H["QA<br/>layout linter, contact sheet,<br/>speech check"]
     H --> I["Video in chat,<br/>equations, example, question"]
 ```
 
@@ -151,9 +159,12 @@ flowchart LR
   everything inside a safe area. Its **layout linter** warns about overlapping, off-frame or
   low-contrast elements before anyone sees the video.
 - **`render.py`** runs a quick pass to collect every narrated line, then has **`tts.py`** speak the
-  new ones (cached by text, so re-renders are instant). It renders the real video with the audio
-  in sync and writes a QA contact sheet for each video.
-- **`check_setup.py`** finds or builds the one shared environment, on any OS.
+  new ones (cached by text). It renders the real video with the audio in sync and writes a QA
+  contact sheet for each video. While Manim draws, a **speech check** (faster-whisper)
+  transcribes the new lines and flags any the voice got wrong, such as a misread symbol or name.
+  Manim's cache is on, so a re-render after a fix takes about half the time.
+- **`check_setup.py`** finds or builds the one shared environment, on any OS. The plugin's
+  session-start hook runs it in the background the first time.
 
 ## Configuration
 
@@ -163,9 +174,11 @@ Mostly you just ask Claude in words. The same options exist as flags and environ
 |---|---|---|
 | Voice | `render.py --voice phonon:Harper`, `kokoro:af_heart` or `none` (list: `tts.py voices --all`) | `phonon:Miles` |
 | Theme | `render.py --theme dark` or `PAPER_THEME=dark` | `light` |
-| Quality | `render.py --quality l\|m\|h\|k` (480p15 up to 2160p60) | `l` for drafts |
+| Quality | `render.py --quality l\|m\|h\|k` (480p15 up to 2160p60) | `m` (720p30) |
 | Speaking speed | `render.py --speed 1.1` | `1.0` |
 | GIF copy | `render.py --gif` | off |
+| Speech check | `render.py --no-check` to skip it | on |
+| Automatic first-session install | `PAPER_EXPLAINER_AUTO_SETUP=0` to turn it off | on |
 | One film | `render.py --concat lesson.mp4 a.mp4 b.mp4` | |
 | Install folder | `PAPER_EXPLAINER_HOME` | `~/.paper-explainer` |
 | Voice cache | `PAPER_EXPLAINER_CACHE` | `~/.cache/paper-explainer` |
@@ -174,13 +187,14 @@ Mostly you just ask Claude in words. The same options exist as flags and environ
 Re-render a demo yourself:
 
 ```bash
-python3 skills/paper-explainer/scripts/render.py demos/attention-why-scale/c1_why_scale.py --quality m
+python3 skills/paper-explainer/scripts/render.py demos/attention-why-scale/c1_why_scale.py
 ```
 
 ## Repository layout
 
 ```
 .claude-plugin/        plugin and marketplace manifests
+hooks/hooks.json       first-session background install of the video tools
 skills/paper-explainer/
   SKILL.md             the teaching workflow Claude follows
   assets/              paper_scene.py (house style + layout linter), palette.py

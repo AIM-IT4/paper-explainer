@@ -139,7 +139,7 @@ class PhononVoice:
 _NEEDS = {"phonon": (("ptts", "soundfile"), "PAPER_PHONON_PYTHON", (".phonon-venv",)),
           "kokoro": (("kokoro_onnx", "soundfile"), "PAPER_TTS_PYTHON", (".tts-venv",)),
           "omnivoice": (("omnivoice", "soundfile"), "PAPER_TTS_PYTHON", (".tts-venv",)),
-          "check": (("transformers", "librosa", "soundfile"), "PAPER_TTS_PYTHON", (".tts-venv",))}
+          "check": (("faster_whisper", "soundfile"), "PAPER_TTS_PYTHON", ())}
 
 
 def _reexec_for(what: str) -> None:
@@ -156,8 +156,7 @@ def _reexec_for(what: str) -> None:
     # an environment flag stops a second hop instead.
     py = None if os.environ.get("PAPER_EXPLAINER_REEXEC") else find_python(*modules, env_var=env_var, legacy=legacy)
     if not py:
-        hint = " --whisper" if what == "check" else ""
-        sys.exit(f"{what} is not installed. Run: python3 {Path(__file__).with_name('check_setup.py')} --install{hint}")
+        sys.exit(f"{what} is not installed. Run: python3 {Path(__file__).with_name('check_setup.py')} --install")
     os.environ["PAPER_EXPLAINER_REEXEC"] = "1"
     if os.name == "nt":                                 # execv is unreliable on Windows
         sys.exit(__import__("subprocess").run([py, os.path.abspath(__file__), *sys.argv[1:]]).returncode)
@@ -217,37 +216,61 @@ def cmd_say(a) -> None:
     print(json.dumps({"out": a.out, "seconds": round(len(audio) / sr, 2)}))
 
 
+def _to16k(audio, sr: int):
+    """Mono float32 at 16 kHz, the rate Whisper expects (linear resampling is enough here)."""
+    import numpy as np
+    a = np.asarray(audio, dtype=np.float32)
+    if a.ndim > 1:
+        a = a.mean(axis=1)
+    if sr == 16000:
+        return a
+    n = int(round(len(a) * 16000 / sr))
+    return np.interp(np.linspace(0, len(a) - 1, n), np.arange(len(a)), a).astype(np.float32)
+
+
 def cmd_check(a) -> None:
-    """Transcribe the synthesised lines with Whisper and compare them with the script.
-    Claude can't listen to its own audio, so this is how mispronounced symbols get caught."""
+    """Transcribe the synthesised lines with Whisper (faster-whisper, base.en) and compare
+    them with the script. Claude can't listen to its own audio, so this is how mispronounced
+    symbols get caught. Transcripts are cached next to the audio: only new lines cost time."""
     _reexec_for("check")
     import difflib
     import re
 
-    import numpy as np
     import soundfile as sf
-    try:
-        import librosa
-        from transformers import pipeline
-    except ImportError:
-        sys.exit("check needs: python3 check_setup.py --install --whisper")
-    asr = pipeline("automatic-speech-recognition", model="openai/whisper-base.en", device="cpu")
-    words = lambda s: re.sub(r"[^a-z0-9 ]", " ", s.lower()).split()
-    rows, seen, scores = [], set(), []
+    from faster_whisper import WhisperModel
+
+    words = lambda t: re.sub(r"[^a-z0-9 ]", " ", t.lower()).split()
+    cache = Path(a.cache)
+    rows, seen = [], set()
     for line in Path(a.lines).read_text().splitlines():
         r = json.loads(line) if line.strip() else None
-        if r and r["key"] not in seen and (Path(a.cache) / f"{r['key']}.wav").exists():
+        if r and r["key"] not in seen and (cache / f"{r['key']}.wav").exists():
             seen.add(r["key"])
             rows.append(r)
+    model, results = None, []
     for r in rows:
-        audio, sr = sf.read(Path(a.cache) / f"{r['key']}.wav")
-        audio = librosa.resample(np.asarray(audio, dtype=np.float32), orig_sr=sr, target_sr=16000)
-        heard = asr({"raw": audio, "sampling_rate": 16000})["text"].strip()
+        memo = cache / f"{r['key']}.heard.txt"
+        if memo.exists():
+            heard = memo.read_text(encoding="utf-8")
+        else:
+            if model is None:
+                model = WhisperModel("base.en", device="cpu", compute_type="int8", cpu_threads=a.threads)
+            audio, sr = sf.read(cache / f"{r['key']}.wav")
+            segs, _ = model.transcribe(_to16k(audio, sr), beam_size=1, language="en",
+                                       condition_on_previous_text=False, without_timestamps=True)
+            heard = " ".join(seg.text.strip() for seg in segs).strip()
+            memo.write_text(heard, encoding="utf-8")
         score = difflib.SequenceMatcher(None, words(r["text"]), words(heard)).ratio()
-        scores.append(score)
-        print(f"{'!!' if score < 0.8 else 'ok'} {score:.2f}  script: {r['text'][:80]}\n            heard: {heard[:80]}")
-    print(json.dumps({"lines": len(scores), "mean_match": round(float(np.mean(scores)), 3) if scores else None,
-                      "flagged": sum(s < 0.8 for s in scores)}))
+        results.append({"scene": r.get("scene"), "said": r["text"], "heard": heard, "match": round(score, 2)})
+        if not a.quiet:
+            print(f"{'!!' if score < 0.8 else 'ok'} {score:.2f}  script: {r['text'][:80]}\n            heard: {heard[:80]}")
+    scores = [x["match"] for x in results]
+    summary = {"lines": len(scores), "mean_match": round(sum(scores) / len(scores), 3) if scores else None,
+               "flagged": [x for x in results if x["match"] < 0.8]}
+    if a.json:
+        Path(a.json).write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    if not a.quiet:
+        print(json.dumps({k: (len(v) if k == "flagged" else v) for k, v in summary.items()}))
 
 
 def cmd_voices(a) -> None:
@@ -279,6 +302,9 @@ def main() -> None:
     c = sub.add_parser("check")
     c.add_argument("--lines", required=True)
     c.add_argument("--cache", default=str(CACHE_ROOT / "tts"))
+    c.add_argument("--json", help="also write the result (with every flagged line) to this file")
+    c.add_argument("--quiet", action="store_true", help="print nothing (use with --json)")
+    c.add_argument("--threads", type=int, default=2, help="CPU threads for Whisper")
     c.set_defaults(fn=cmd_check)
     v = sub.add_parser("voices")
     v.add_argument("--all", action="store_true", help="list every Phonon voice in the catalog")

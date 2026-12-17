@@ -21,10 +21,10 @@ Bundled files. Paths in this file are relative to the skill's folder,
 `${CLAUDE_SKILL_DIR}`; run the scripts from there or prefix that path. On Windows, use
 `python` where this file says `python3`.
 - `scripts/check_setup.py`: checks what this machine can render; `--install` sets
-  everything up in one command
+  everything up in one command (the plugin starts it by itself at session start)
 - `scripts/fetch_paper.py`: fetches the paper and its LaTeX
-- `scripts/render.py`: renders scenes with narration, runs QA and stitches videos together
-- `scripts/tts.py`: free text-to-speech voices (Phonon, Kokoro, OmniVoice) and a Whisper check of what was said
+- `scripts/render.py`: renders scenes with narration, checks layout and speech, and stitches videos together
+- `scripts/tts.py`: free text-to-speech voices (Phonon, Kokoro, OmniVoice) and the speech check
 - `assets/paper_scene.py`: house-style base class for every animation
 - `assets/palette.py`: the colours (light theme by default, dark on request)
 - `references/manim_patterns.md`: 11 tested scene recipes and the Manim gotchas
@@ -32,30 +32,34 @@ Bundled files. Paths in this file are relative to the skill's folder,
 
 ## Workflow
 
-### 0. Set up (a 10-second check; a one-time install if needed)
+### 0. Set up (a 10-second check)
 Run `python3 scripts/check_setup.py`. Its last line gives the mode:
 - `MODE=manim-latex`: full quality. This is the normal case.
 - `MODE=manim-nolatex`: Manim works, and `math()` falls back to matplotlib mathtext.
+- `MODE=installing`: the first-session install is still running in the background (the
+  plugin starts it when the session opens). Teach steps 1–3 meanwhile, then run
+  `python3 scripts/check_setup.py --wait` just before the first render. It waits for
+  the install and prints the final mode.
 - `MODE=matplotlib`: no Manim. Animate with `matplotlib.animation` using the same
   storyboard (see "Without Manim" below).
 
 The line `VOICE=` gives the narration voice that will be used. `none` means silent videos.
 
-If Manim or the voice is missing, offer the one-command install and run it when the
-reader agrees:
+If Manim or the voice is missing and no install is running, start the one-command
+install in the background and keep teaching while it runs:
 ```bash
 python3 scripts/check_setup.py --install
 ```
-- It puts Manim, the Miles voice, pypdf, matplotlib and ffmpeg into one environment,
-  `~/.paper-explainer/venv` (about 600 MB, a few minutes, nothing system-wide).
+- It puts Manim, the Miles voice, the speech check, pypdf, matplotlib and ffmpeg into
+  one environment, `~/.paper-explainer/venv` (about 1 GB with the models, a few
+  minutes, nothing system-wide). It runs once per machine.
 - It installs LaTeX and system libraries only where it can do so without a password.
   Otherwise it prints the one command for the reader to run. LaTeX is optional.
 - Every script then finds that environment by itself on Linux, macOS and Windows. No one
   activates anything.
 
-While it installs, start teaching. Step 1 and the concept map don't need it. Don't stall
-the lesson on tooling: two install attempts at most, then continue in the best mode
-available. The reader came for the paper, not the toolchain.
+Don't stall the lesson on tooling: two install attempts at most, then continue in the
+best mode available. The reader came for the paper, not the toolchain.
 
 ### 1. Get the paper
 ```bash
@@ -148,6 +152,7 @@ Steps:
    - Start with `from paper_scene import *` and subclass `PaperScene`.
    - Open with `title_card(title, subtitle, ref="Sec. X, Eq. (n)")`, narrate with
      `caption()`, decode terms with `explain_term()`, and close with `takeaway()`.
+   - Use the API summary below rather than reading `assets/paper_scene.py`.
    - Copy the closest recipe from `references/manim_patterns.md` (read its section 12,
      the gotchas, the first time).
    - Copy any paper macros you use (`\E`, `\p`, …) from the preamble of `paper.tex` with
@@ -156,9 +161,10 @@ Steps:
      `C_GREEN`, `C_PURPLE`, `C_RED`, `SERIES`. Videos have a light background, so Manim's
      own `WHITE` and `YELLOW` would be invisible. The names switch automatically when
      the reader asks for a dark video (`--theme dark`).
-3. **Render a draft:** `python3 scripts/render.py <scene.py> <SceneName> --quality l`.
-   It prints JSON with the video path, a `qa_sheet` PNG, `layout_warnings`, and for
-   narrated videos `audio_mean_db` and `voice_warnings`.
+3. **Render:** `python3 scripts/render.py <scene.py> <SceneName>`. It renders at 720p,
+   the quality you send, so there is no separate draft pass. It prints JSON with the
+   video path, a `qa_sheet` PNG and `layout_warnings`, and for narrated videos
+   `audio_mean_db`, `voice_warnings`, `speech_match` and `speech_flags`.
 4. **QA before the reader sees anything:**
    - Fix every layout warning: off-frame, under the caption, or low contrast (a colour
      that is hard to see on the background).
@@ -166,11 +172,37 @@ Steps:
      small to read, wrong numbers, and captions that contradict the visual.
    - For a moment that falls between the sheet's frames, grab it with
      `ffmpeg -ss <t> -i video.mp4 -frames:v 1 frame.png`.
-   - Re-render and re-check up to about 3 times, then ship with a note on anything left.
-5. **Deliver:** re-render at `--quality m` (720p) and send the mp4 with whatever tool the
-   environment has for sharing files (for example SendUserFile in Claude Code, or a
-   file in the outputs folder on claude.ai). If there's none, give the path. Add
-   `--gif` for chat apps that don't play mp4.
+   - Read `speech_flags` (see "Check what was said" below).
+   - Fix and re-render, up to about 3 times, then ship with a note on anything left.
+     Re-renders are about twice as fast: Manim's cache redraws only the animations
+     that changed, and only changed lines are re-voiced.
+5. **Deliver:** send the mp4 from the last render with whatever tool the environment
+   has for sharing files (for example SendUserFile in Claude Code, or a file in the
+   outputs folder on claude.ai). If there's none, give the path. Add `--gif` for chat
+   apps that don't play mp4, or `--quality h` (1080p) for a video to publish.
+
+**PaperScene at a glance** (everything a scene needs; `from paper_scene import *` also
+brings in all of Manim):
+- Frame 14.2 × 8 units, origin at the centre. Keep content inside x ∈ [−6.7, 6.7],
+  y ∈ [−2.55, 3.45]: captions own the strip below, the header the top-left corner and
+  the source tag the top-right.
+- `self.title_card(title, subtitle=None, ref=None, say=None)`: full-screen opener; it
+  then leaves `title` as the header and `ref` as the source tag.
+- `self.caption(text, wait=None, say=None)`: the subtitle, spoken and held until the
+  voice ends. `wait=` is a minimum hold in seconds (0 is fine).
+- `d = self.say(text)`: speak without a caption; returns the length in seconds (0 when
+  silent), to time an animation with `run_time=max(d, 2)`.
+- `e = self.equation(*latex_parts, size=44)`: builds (doesn't play) an indexable
+  `MathTex`; `e[2]` is the third part. Play it with `self.play(Write(e))`.
+- `self.explain_term(e[2], label, direction=DOWN, say=None)`: boxes a part and puts the
+  label on a side where it overlaps nothing. Returns the group, to fade out later.
+- `self.header(text)`, `self.source_tag("Sec. 4, Eq. (3)")`, `self.clear_caption()`,
+  `self.clear_stage(keep=(mob, ...))`.
+- `self.takeaway(text, label="Takeaway", say=None)`: clears the stage and ends on a card.
+- Module helpers: `math(*parts, size=44)` (the same as `equation`, usable outside the
+  scene), `words(text, size=30, color=INK, width=0)` (wraps at `width` characters),
+  `polyline(axes, xs, ys, color=C_BLUE)` (fast curve through data), `legend([(label,
+  colour), ...])`, `fit_in_frame(mob)`, `add_macros(r"\newcommand{\E}{\mathbb{E}}")`.
 
 **Narration.** With a voice installed, videos are narrated by default. Every `caption()`,
 `explain_term()` label, title card and takeaway is spoken, and the scene waits for the
@@ -203,15 +235,17 @@ voice.
   for that service by name.
 - **Sync motion to speech:** `d = self.say("Watch the path roughen.")`, then
   `self.play(..., run_time=max(d, 2))`.
-- **Check what was said.** You can't listen to the audio, so verify it:
-  - Run `tts.py check --lines <out>/.media/narration.jsonl`. Whisper transcribes every
-    line and flags matches below 0.8. Read the `heard` text, not just the score:
-    - Homophones such as "Hearst" for Hurst are fine.
-    - Numbers Whisper writes as digits ("0.125" for "zero point one two five") lower the
-      score but are fine.
-    - A symbol read wrongly, a clipped word or a garbled number is not fine. Reword that
-      line's `say=` and re-render; only the changed lines are re-voiced.
-  - Check that `audio_mean_db` in the render JSON is between about −35 and −15 dB.
+- **Check what was said.** You can't listen to the audio, so the render does it for you:
+  it transcribes every new line (faster-whisper) while Manim draws, and lists lines that
+  match below 0.8 in `speech_flags`, each with `said` and `heard`. Read the `heard` text,
+  not just the score:
+  - Homophones such as "Hearst" for Hurst are fine.
+  - Numbers written as digits ("0.125" for "zero point one two five") lower the score
+    but are fine.
+  - A symbol read wrongly, a clipped word, a garbled number or a misread name ("Laura"
+    is fine for Lora; "Lower A" for LoRA is not) is not fine. Reword that line's `say=`
+    and re-render.
+  - Check that `audio_mean_db` is between about −35 and −15 dB.
 
 **Faithfulness: the animation must not lie.**
 - Curves come from real functions, and simulations from the paper's model and

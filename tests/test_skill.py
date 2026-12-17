@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib
 import io
 import json
+import os
 import py_compile
 import re
 import sys
@@ -17,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "paper-explainer"
 sys.path[:0] = [str(SKILL / "scripts"), str(SKILL / "assets")]
 
+import check_setup  # noqa: E402
 import fetch_paper  # noqa: E402
 import palette  # noqa: E402
 import skill_env  # noqa: E402
@@ -90,6 +92,80 @@ def test_theme_follows_env(monkeypatch):
 def test_venv_python_path(monkeypatch, windows, expected):
     monkeypatch.setattr(skill_env, "WINDOWS", windows)
     assert skill_env.venv_exe(Path("venv")).as_posix() == "venv/" + expected
+
+
+# ---------------------------------------------------------------- automatic setup
+
+def test_session_start_hook_runs_prefetch():
+    hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
+    commands = [h["command"] for entry in hooks["SessionStart"] for h in entry["hooks"]]
+    assert commands
+    for cmd in commands:
+        assert "--prefetch" in cmd
+        for path in re.findall(r'"\$\{CLAUDE_PLUGIN_ROOT\}/([^"]+)"', cmd):
+            assert (ROOT / path).is_file(), path
+
+
+@pytest.fixture
+def setup_home(tmp_path, monkeypatch):
+    """check_setup with its state files in tmp_path and Popen recorded, not run."""
+    for name in ("READY", "LOCK", "LOG", "FAILED"):
+        monkeypatch.setattr(check_setup, name, tmp_path / getattr(check_setup, name).name)
+    monkeypatch.setattr(check_setup, "HOME", tmp_path)
+    monkeypatch.setattr(check_setup, "VENV", tmp_path / "venv")
+    monkeypatch.delenv("PAPER_EXPLAINER_AUTO_SETUP", raising=False)
+    started = []
+    monkeypatch.setattr(check_setup.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
+    return tmp_path, started
+
+
+def test_prefetch_starts_one_background_install(setup_home, capsys):
+    home, started = setup_home
+    check_setup.prefetch()
+    assert len(started) == 1
+    cmd, kw = started[0]
+    assert cmd[-1] == "--install" and kw["env"]["PAPER_EXPLAINER_LOCK_HELD"] == "1"
+    assert check_setup.installing()
+    assert "installing the video tools" in capsys.readouterr().out
+    check_setup.prefetch()                      # the next session sees the running install
+    assert len(started) == 1
+    assert "still installing" in capsys.readouterr().out
+
+
+def test_prefetch_is_silent_once_ready(setup_home, capsys):
+    home, started = setup_home
+    exe = check_setup.venv_exe(check_setup.VENV)
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    check_setup.READY.touch()
+    check_setup.prefetch()
+    assert not started and capsys.readouterr().out == ""
+
+
+def test_prefetch_can_be_turned_off(setup_home, monkeypatch, capsys):
+    home, started = setup_home
+    monkeypatch.setenv("PAPER_EXPLAINER_AUTO_SETUP", "0")
+    check_setup.prefetch()
+    assert not started and capsys.readouterr().out == ""
+
+
+def test_prefetch_waits_a_day_after_a_failed_install(setup_home, capsys):
+    home, started = setup_home
+    check_setup.FAILED.touch()
+    check_setup.prefetch()
+    assert not started and "did not finish" in capsys.readouterr().out
+    day_old = check_setup.time.time() - 90000
+    os.utime(check_setup.FAILED, (day_old, day_old))
+    check_setup.prefetch()
+    assert len(started) == 1
+
+
+def test_stale_lock_expires(setup_home):
+    check_setup.LOCK.touch()
+    assert check_setup.installing()
+    hour_old = check_setup.time.time() - 4000
+    os.utime(check_setup.LOCK, (hour_old, hour_old))
+    assert not check_setup.installing()
 
 
 # ---------------------------------------------------------------- fetch_paper
